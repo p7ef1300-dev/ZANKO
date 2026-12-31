@@ -1,0 +1,171 @@
+{
+  "entities": {
+    "SyncMeta": {
+      "title": "SyncMeta",
+      "description": "Cloud backup version stamp used to detect whether local or Google Cloud holds the newer snapshot.",
+      "type": "object",
+      "properties": {
+        "metaId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "enum": ["zanko-main"] },
+        "updatedAtMs": { "type": "number" },
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "inventoryCount": { "type": "number" },
+        "invoiceCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["metaId", "storeId", "updatedAtMs", "deviceId", "inventoryCount", "invoiceCount", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Store inventory product synchronized automatically via Google Cloud.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "enum": ["zanko-main"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "price": { "type": "number" },
+        "colors": { "type": "array" },
+        "sizes": { "type": "array" },
+        "colorSizeMatrix": { "type": "object" },
+        "sizeQuantities": { "type": "object" },
+        "stockByVariant": { "type": "object" },
+        "totalStock": { "type": "number" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "productId",
+        "storeId",
+        "name",
+        "price",
+        "colors",
+        "sizes",
+        "colorSizeMatrix",
+        "sizeQuantities",
+        "stockByVariant",
+        "totalStock",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Sales invoice synchronized automatically via Google Cloud.",
+      "type": "object",
+      "properties": {
+        "invoiceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "enum": ["zanko-main"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "discountPercent": { "type": "number" },
+        "total": { "type": "number" },
+        "paymentMethods": { "type": "array" },
+        "paymentAmounts": { "type": "object" },
+        "paymentMethod": { "type": "string", "maxLength": 200 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "date": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "by": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "byUsername": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "invoiceId",
+        "storeId",
+        "name",
+        "items",
+        "subtotal",
+        "discount",
+        "discountPercent",
+        "total",
+        "paymentMethods",
+        "paymentAmounts",
+        "paymentMethod",
+        "customerName",
+        "date",
+        "by",
+        "byUsername",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Shared store color catalog synchronized automatically via Google Cloud.",
+      "type": "object",
+      "properties": {
+        "configId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "enum": ["zanko-main"] },
+        "colors": { "type": "array" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["configId", "storeId", "colors", "updatedBy", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Store member account credentials (salted one-way hash only, no plaintext passwords or base64 photos) synced across devices via Firebase Firestore.",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "enum": ["zanko-main"] },
+        "username": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["اصلی", "ادمین", "فروشنده"] },
+        "permissions": { "type": "object" },
+        "salt": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "passHash": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "active": { "type": "boolean" },
+        "dateIso": { "type": "string", "maxLength": 32 },
+        "dateLocale": { "type": "string", "maxLength": 16 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "memberId",
+        "storeId",
+        "username",
+        "displayName",
+        "role",
+        "permissions",
+        "salt",
+        "passHash",
+        "active",
+        "dateIso",
+        "dateLocale",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/sync_meta/{metaId}": {
+      "schema": { "$ref": "#/entities/SyncMeta" },
+      "description": "Version timestamp metadata for automatic cloud upload & newer-version auto-refresh."
+    },
+    "/inventory/{productId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Backed-up and synced inventory products."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Backed-up and synced sales invoices."
+    },
+    "/app_config/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Backed-up store color catalog."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Synced store member accounts enabling newly created members to sign in on any device."
+    }
+  }
+}

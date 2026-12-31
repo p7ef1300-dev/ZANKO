@@ -1,0 +1,265 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== Reusable Primitives ====================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShortId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidBoundedList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    // ==================== Schema Validators ====================
+
+    function isValidSyncMeta(data, metaId) {
+      return data.keys().hasAll(['metaId', 'storeId', 'updatedAtMs', 'deviceId', 'inventoryCount', 'invoiceCount', 'updatedAt'])
+        && data.keys().hasOnly(['metaId', 'storeId', 'updatedAtMs', 'deviceId', 'inventoryCount', 'invoiceCount', 'updatedAt'])
+        && data.metaId is string && data.metaId == metaId && data.metaId == 'zanko-main' && isValidShortId(data.metaId)
+        && data.storeId == 'zanko-main'
+        && data.updatedAtMs is number && data.updatedAtMs >= 0
+        && data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 64
+        && data.inventoryCount is number && data.inventoryCount >= 0 && data.inventoryCount <= 100000
+        && data.invoiceCount is number && data.invoiceCount >= 0 && data.invoiceCount <= 100000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryItem(data, productId) {
+      return data.keys().hasAll([
+          'productId', 'storeId', 'name', 'price', 'colors', 'sizes',
+          'colorSizeMatrix', 'sizeQuantities', 'stockByVariant', 'totalStock',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'productId', 'storeId', 'name', 'price', 'colors', 'sizes',
+          'colorSizeMatrix', 'sizeQuantities', 'stockByVariant', 'totalStock',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.productId is string && data.productId == productId && isValidShortId(data.productId)
+        && data.storeId == 'zanko-main'
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.price is number && data.price >= 0 && data.price <= 100000000000
+        && isValidBoundedList(data.colors, 30)
+        && isValidBoundedList(data.sizes, 30)
+        && data.colorSizeMatrix is map && data.colorSizeMatrix.size() <= 30
+        && data.sizeQuantities is map && data.sizeQuantities.size() <= 60
+        && data.stockByVariant is map && data.stockByVariant.size() <= 120
+        && data.totalStock is number && data.totalStock >= 0 && data.totalStock <= 10000000
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvoice(data, invoiceId) {
+      return data.keys().hasAll([
+          'invoiceId', 'storeId', 'name', 'items', 'subtotal', 'discount',
+          'discountPercent', 'total', 'paymentMethods', 'paymentAmounts',
+          'paymentMethod', 'customerName', 'date', 'by', 'byUsername',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'invoiceId', 'storeId', 'name', 'items', 'subtotal', 'discount',
+          'discountPercent', 'total', 'paymentMethods', 'paymentAmounts',
+          'paymentMethod', 'customerName', 'date', 'by', 'byUsername',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.invoiceId is string && data.invoiceId == invoiceId && isValidShortId(data.invoiceId)
+        && data.storeId == 'zanko-main'
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000000000
+        && data.discount is number && data.discount >= 0 && data.discount <= 1000000000000
+        && data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100
+        && data.total is number && data.total >= 0 && data.total <= 1000000000000
+        && data.paymentMethods is list && data.paymentMethods.size() >= 1 && data.paymentMethods.size() <= 6 && data.paymentMethods[0] is string
+        && data.paymentAmounts is map && data.paymentAmounts.size() <= 10
+        && data.paymentMethod is string && data.paymentMethod.size() <= 200
+        && data.customerName is string && data.customerName.size() <= 120
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 32
+        && data.by is string && data.by.size() >= 1 && data.by.size() <= 100
+        && data.byUsername is string && data.byUsername.size() >= 1 && data.byUsername.size() <= 100
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppConfig(data, configId) {
+      return data.keys().hasAll(['configId', 'storeId', 'colors', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['configId', 'storeId', 'colors', 'updatedBy', 'updatedAt'])
+        && data.configId is string && data.configId == configId && data.configId == 'store_catalog' && isValidShortId(data.configId)
+        && data.storeId == 'zanko-main'
+        && isValidBoundedList(data.colors, 100)
+        && data.updatedBy is string && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, memberId) {
+      return data.keys().hasAll([
+          'memberId', 'storeId', 'username', 'displayName', 'role', 'permissions',
+          'salt', 'passHash', 'active', 'dateIso', 'dateLocale',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'memberId', 'storeId', 'username', 'displayName', 'role', 'permissions',
+          'salt', 'passHash', 'active', 'dateIso', 'dateLocale',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.memberId is string && data.memberId == memberId && isValidShortId(data.memberId)
+        && data.storeId == 'zanko-main'
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 64
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['اصلی', 'ادمین', 'فروشنده']
+        && data.permissions is map && data.permissions.size() <= 20
+        && data.salt is string && data.salt.size() >= 1 && data.salt.size() <= 128
+        && data.passHash is string && data.passHash.size() >= 1 && data.passHash.size() <= 256
+        && data.active is bool
+        && data.dateIso is string && data.dateIso.size() <= 32
+        && data.dateLocale is string && data.dateLocale.size() <= 16
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ==================== Collection Rules ====================
+
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /sync_meta/{metaId} {
+      allow get: if isValidId(metaId) && metaId == 'zanko-main' && isSignedIn();
+      allow create: if isValidId(metaId)
+        && metaId == 'zanko-main'
+        && isSignedIn()
+        && isValidSyncMeta(incoming(), metaId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(metaId)
+        && metaId == 'zanko-main'
+        && isSignedIn()
+        && isValidSyncMeta(incoming(), metaId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAtMs', 'deviceId', 'inventoryCount', 'invoiceCount', 'updatedAt'])
+        && incoming().storeId == existing().storeId
+        && incoming().metaId == existing().metaId
+        && incoming().updatedAt == request.time;
+    }
+
+    match /inventory/{productId} {
+      allow list: if isSignedIn() && existing().storeId == 'zanko-main';
+      allow get: if isValidId(productId) && isSignedIn() && existing().storeId == 'zanko-main';
+
+      allow create: if isValidId(productId)
+        && isSignedIn()
+        && isValidInventoryItem(incoming(), productId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(productId)
+        && isSignedIn()
+        && isValidInventoryItem(incoming(), productId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'price', 'colors', 'sizes', 'colorSizeMatrix',
+          'sizeQuantities', 'stockByVariant', 'totalStock', 'updatedAt'
+        ])
+        && incoming().storeId == existing().storeId
+        && incoming().productId == existing().productId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(productId) && isSignedIn() && existing().storeId == 'zanko-main';
+    }
+
+    match /invoices/{invoiceId} {
+      allow list: if isSignedIn() && existing().storeId == 'zanko-main';
+      allow get: if isValidId(invoiceId) && isSignedIn() && existing().storeId == 'zanko-main';
+
+      allow create: if isValidId(invoiceId)
+        && isSignedIn()
+        && isValidInvoice(incoming(), invoiceId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(invoiceId)
+        && isSignedIn()
+        && isValidInvoice(incoming(), invoiceId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'items', 'subtotal', 'discount', 'discountPercent',
+          'total', 'paymentMethods', 'paymentAmounts', 'paymentMethod',
+          'customerName', 'date', 'by', 'byUsername', 'updatedAt'
+        ])
+        && incoming().storeId == existing().storeId
+        && incoming().invoiceId == existing().invoiceId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(invoiceId) && isSignedIn() && existing().storeId == 'zanko-main';
+    }
+
+    match /app_config/{configId} {
+      allow get: if isValidId(configId) && configId == 'store_catalog' && isSignedIn();
+      allow create: if isValidId(configId)
+        && configId == 'store_catalog'
+        && isSignedIn()
+        && isValidAppConfig(incoming(), configId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(configId)
+        && configId == 'store_catalog'
+        && isSignedIn()
+        && isValidAppConfig(incoming(), configId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['colors', 'updatedBy', 'updatedAt'])
+        && incoming().storeId == existing().storeId
+        && incoming().configId == existing().configId
+        && incoming().updatedAt == request.time;
+    }
+
+    match /members/{memberId} {
+      allow list: if isSignedIn() && existing().storeId == 'zanko-main';
+      allow get: if isValidId(memberId) && isSignedIn() && existing().storeId == 'zanko-main';
+
+      allow create: if isValidId(memberId)
+        && isSignedIn()
+        && isValidMember(incoming(), memberId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(memberId)
+        && isSignedIn()
+        && isValidMember(incoming(), memberId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'username', 'displayName', 'role', 'permissions',
+          'salt', 'passHash', 'active', 'dateIso', 'dateLocale', 'updatedAt'
+        ])
+        && incoming().storeId == existing().storeId
+        && incoming().memberId == existing().memberId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(memberId) && isSignedIn() && existing().storeId == 'zanko-main' && existing().role != 'اصلی';
+    }
+  }
+}

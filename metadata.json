@@ -1,0 +1,6 @@
+{
+  "name": "ZANKO - سامانه مدیریت فروش و انبار",
+  "description": "سامانه مدیریت فروش، فاکتور، انبار، تقویم شمسی و پشتیبان‌گیری ZANKO",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
