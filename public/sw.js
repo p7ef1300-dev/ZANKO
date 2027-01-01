@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zanko-pwa-v49';
+const CACHE_NAME = 'zanko-pwa-v59';
 const PRECACHE_ASSETS = [
   './',
   './index.html',
@@ -14,13 +14,28 @@ const PRECACHE_ASSETS = [
 
 function toCleanCacheResponse(response) {
   if (!response) return response;
-  if (!response.redirected) return response.clone();
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: response.headers
+  const cloned = response.clone();
+  if (!cloned.redirected) return cloned;
+  return new Response(cloned.body, {
+    status: cloned.status,
+    statusText: cloned.statusText,
+    headers: cloned.headers
   });
 }
+
+self.addEventListener('message', (event) => {
+  const data = event && event.data ? event.data : null;
+  if (!data || !data.type) return;
+  if (data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+    return;
+  }
+  if (data.type === 'CLEAR_CACHES') {
+    event.waitUntil(
+      caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key)))).then(() => self.skipWaiting())
+    );
+  }
+});
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -76,6 +91,17 @@ self.addEventListener('fetch', (event) => {
 
   // Only handle same-origin requests in local PWA cache (Firebase/Google APIs always hit network directly)
   if (url.origin !== self.location.origin) return;
+
+  // Never cache version.json so mandatory update detection stays real-time
+  if (url.pathname.endsWith('/version.json') || url.pathname === '/version.json') {
+    event.respondWith(
+      fetch(req, { cache: 'no-store' }).catch(() => new Response('{"versionCode":0}', {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' }
+      }))
+    );
+    return;
+  }
 
   // Always fetch firebase-applet-config.json network-first with cache fallback
   if (url.pathname.endsWith('/firebase-applet-config.json') || url.pathname === '/firebase-applet-config.json') {

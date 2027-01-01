@@ -144,6 +144,131 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Store": {
+      "title": "Store",
+      "description": "Shared workspace/store document scoping real-time inventory and invoice sync.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "name", "createdBy", "createdAt", "updatedAt"]
+    },
+    "StoreMember": {
+      "title": "StoreMember",
+      "description": "Authenticated device/user membership record granting scoped access to a store workspace.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "admin", "member"] },
+        "active": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "storeId", "role", "active", "joinedAt", "updatedAt"]
+    },
+    "StoreInventoryItem": {
+      "title": "StoreInventoryItem",
+      "description": "Store-scoped inventory item with version, deviceId, server timestamps, and soft-delete tombstone metadata for bidirectional conflict-safe sync.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "price": { "type": "number" },
+        "colors": { "type": "array" },
+        "sizes": { "type": "array" },
+        "colorSizeMatrix": { "type": "object" },
+        "sizeQuantities": { "type": "object" },
+        "stockByVariant": { "type": "object" },
+        "totalStock": { "type": "number" },
+        "version": { "type": "number" },
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": ["string", "null"], "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "productId",
+        "storeId",
+        "name",
+        "price",
+        "colors",
+        "sizes",
+        "colorSizeMatrix",
+        "sizeQuantities",
+        "stockByVariant",
+        "totalStock",
+        "version",
+        "deviceId",
+        "isDeleted",
+        "deletedAt",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StoreInvoice": {
+      "title": "StoreInvoice",
+      "description": "Store-scoped sales invoice with version, deviceId, server timestamps, and soft-delete tombstone metadata for atomic bidirectional sync.",
+      "type": "object",
+      "properties": {
+        "invoiceId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "discountPercent": { "type": "number" },
+        "total": { "type": "number" },
+        "paymentMethods": { "type": "array" },
+        "paymentAmounts": { "type": "object" },
+        "paymentMethod": { "type": "string", "maxLength": 200 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "date": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "by": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "byUsername": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "version": { "type": "number" },
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": ["string", "null"], "format": "date-time" },
+        "stockRestored": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "invoiceId",
+        "storeId",
+        "name",
+        "items",
+        "subtotal",
+        "discount",
+        "discountPercent",
+        "total",
+        "paymentMethods",
+        "paymentAmounts",
+        "paymentMethod",
+        "customerName",
+        "date",
+        "by",
+        "byUsername",
+        "version",
+        "deviceId",
+        "isDeleted",
+        "deletedAt",
+        "stockRestored",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -166,6 +291,22 @@
     "/members/{memberId}": {
       "schema": { "$ref": "#/entities/Member" },
       "description": "Synced store member accounts enabling newly created members to sign in on any device."
+    },
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/Store" },
+      "description": "Workspace/store root document isolating multi-store sync state."
+    },
+    "/stores/{storeId}/members/{uid}": {
+      "schema": { "$ref": "#/entities/StoreMember" },
+      "description": "Authenticated device/user memberships authorized to access store inventory and invoices."
+    },
+    "/stores/{storeId}/inventory/{productId}": {
+      "schema": { "$ref": "#/entities/StoreInventoryItem" },
+      "description": "Real-time conflict-safe store inventory items with soft-delete tombstones and transactional stock updates."
+    },
+    "/stores/{storeId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/StoreInvoice" },
+      "description": "Real-time conflict-safe store invoices with soft-delete tombstones and atomic inventory adjustments."
     }
   }
 }

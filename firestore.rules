@@ -33,6 +33,12 @@ service cloud.firestore {
       return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
     }
 
+    function isStoreMember(storeId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid)).data.active == true;
+    }
+
     // ==================== Schema Validators ====================
 
     function isValidSyncMeta(data, metaId) {
@@ -139,6 +145,99 @@ service cloud.firestore {
         && data.dateIso is string && data.dateIso.size() <= 32
         && data.dateLocale is string && data.dateLocale.size() <= 16
         && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStore(data, storeId) {
+      return data.keys().hasAll(['storeId', 'name', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['storeId', 'name', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.storeId is string && data.storeId == storeId && isValidShortId(data.storeId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreMember(data, storeId, uid) {
+      return data.keys().hasAll(['uid', 'storeId', 'role', 'active', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'storeId', 'role', 'active', 'joinedAt', 'updatedAt'])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.storeId is string && data.storeId == storeId && isValidShortId(data.storeId)
+        && data.role in ['owner', 'admin', 'member']
+        && data.active is bool
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreInventoryItem(data, storeId, productId) {
+      return data.keys().hasAll([
+          'productId', 'storeId', 'name', 'price', 'colors', 'sizes',
+          'colorSizeMatrix', 'sizeQuantities', 'stockByVariant', 'totalStock',
+          'version', 'deviceId', 'isDeleted', 'deletedAt',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'productId', 'storeId', 'name', 'price', 'colors', 'sizes',
+          'colorSizeMatrix', 'sizeQuantities', 'stockByVariant', 'totalStock',
+          'version', 'deviceId', 'isDeleted', 'deletedAt',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.productId is string && data.productId == productId && isValidShortId(data.productId)
+        && data.storeId is string && data.storeId == storeId && isValidShortId(data.storeId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.price is number && data.price >= 0 && data.price <= 100000000000
+        && isValidBoundedList(data.colors, 30)
+        && isValidBoundedList(data.sizes, 30)
+        && data.colorSizeMatrix is map && data.colorSizeMatrix.size() <= 30
+        && data.sizeQuantities is map && data.sizeQuantities.size() <= 60
+        && data.stockByVariant is map && data.stockByVariant.size() <= 120
+        && data.totalStock is number && data.totalStock >= 0 && data.totalStock <= 10000000
+        && data.version is number && data.version >= 1
+        && data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 64
+        && data.isDeleted is bool
+        && ((data.isDeleted == false && data.deletedAt == null) || (data.isDeleted == true && data.deletedAt is timestamp))
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreInvoice(data, storeId, invoiceId) {
+      return data.keys().hasAll([
+          'invoiceId', 'storeId', 'name', 'items', 'subtotal', 'discount',
+          'discountPercent', 'total', 'paymentMethods', 'paymentAmounts',
+          'paymentMethod', 'customerName', 'date', 'by', 'byUsername',
+          'version', 'deviceId', 'isDeleted', 'deletedAt', 'stockRestored',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'invoiceId', 'storeId', 'name', 'items', 'subtotal', 'discount',
+          'discountPercent', 'total', 'paymentMethods', 'paymentAmounts',
+          'paymentMethod', 'customerName', 'date', 'by', 'byUsername',
+          'version', 'deviceId', 'isDeleted', 'deletedAt', 'stockRestored',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.invoiceId is string && data.invoiceId == invoiceId && isValidShortId(data.invoiceId)
+        && data.storeId is string && data.storeId == storeId && isValidShortId(data.storeId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000000000
+        && data.discount is number && data.discount >= 0 && data.discount <= 1000000000000
+        && data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100
+        && data.total is number && data.total >= 0 && data.total <= 1000000000000
+        && data.paymentMethods is list && data.paymentMethods.size() >= 1 && data.paymentMethods.size() <= 6 && data.paymentMethods[0] is string
+        && data.paymentAmounts is map && data.paymentAmounts.size() <= 10
+        && data.paymentMethod is string && data.paymentMethod.size() <= 200
+        && data.customerName is string && data.customerName.size() <= 120
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 32
+        && data.by is string && data.by.size() >= 1 && data.by.size() <= 100
+        && data.byUsername is string && data.byUsername.size() >= 1 && data.byUsername.size() <= 100
+        && data.version is number && data.version >= 1
+        && data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 64
+        && data.isDeleted is bool
+        && ((data.isDeleted == false && data.deletedAt == null) || (data.isDeleted == true && data.deletedAt is timestamp))
+        && data.stockRestored is bool
+        && data.ownerId is string && isValidId(data.ownerId)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -260,6 +359,123 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow delete: if isValidId(memberId) && isSignedIn() && existing().storeId == 'zanko-main' && existing().role != 'اصلی';
+    }
+
+    // ==================== Store-Scoped Sync Rules ====================
+
+    match /stores/{storeId} {
+      allow get: if isValidShortId(storeId) && isSignedIn();
+      allow create: if isValidShortId(storeId)
+        && isSignedIn()
+        && isValidStore(incoming(), storeId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidShortId(storeId)
+        && isStoreMember(storeId)
+        && isValidStore(incoming(), storeId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+        && incoming().storeId == existing().storeId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      match /members/{uid} {
+        allow get: if isValidShortId(storeId)
+          && isValidId(uid)
+          && isSignedIn()
+          && (uid == request.auth.uid || isStoreMember(storeId));
+        allow create: if isValidShortId(storeId)
+          && isValidId(uid)
+          && isSignedIn()
+          && uid == request.auth.uid
+          && isValidStoreMember(incoming(), storeId, uid)
+          && incoming().role == 'member'
+          && incoming().active == true
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidShortId(storeId)
+          && isValidId(uid)
+          && isSignedIn()
+          && uid == request.auth.uid
+          && isValidStoreMember(incoming(), storeId, uid)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])
+          && incoming().uid == existing().uid
+          && incoming().storeId == existing().storeId
+          && incoming().role == existing().role
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time;
+      }
+
+      match /inventory/{productId} {
+        allow list: if isValidShortId(storeId) && isStoreMember(storeId);
+        allow get: if isValidShortId(storeId) && isValidShortId(productId) && isStoreMember(storeId) && existing().storeId == storeId;
+
+        allow create: if isValidShortId(storeId)
+          && isValidShortId(productId)
+          && isStoreMember(storeId)
+          && isValidStoreInventoryItem(incoming(), storeId, productId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (incoming().deletedAt == null || incoming().deletedAt == request.time);
+
+        allow update: if isValidShortId(storeId)
+          && isValidShortId(productId)
+          && isStoreMember(storeId)
+          && isValidStoreInventoryItem(incoming(), storeId, productId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'price', 'colors', 'sizes', 'colorSizeMatrix',
+            'sizeQuantities', 'stockByVariant', 'totalStock',
+            'version', 'deviceId', 'isDeleted', 'deletedAt', 'updatedAt'
+          ])
+          && incoming().storeId == existing().storeId
+          && incoming().productId == existing().productId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().version >= existing().version
+          && (incoming().deletedAt == existing().deletedAt || incoming().deletedAt == null || incoming().deletedAt == request.time)
+          && incoming().updatedAt == request.time;
+
+        // Enforce soft-delete tombstones so offline devices never resurrect deleted items
+        allow delete: if false;
+      }
+
+      match /invoices/{invoiceId} {
+        allow list: if isValidShortId(storeId) && isStoreMember(storeId);
+        allow get: if isValidShortId(storeId) && isValidShortId(invoiceId) && isStoreMember(storeId) && existing().storeId == storeId;
+
+        allow create: if isValidShortId(storeId)
+          && isValidShortId(invoiceId)
+          && isStoreMember(storeId)
+          && isValidStoreInvoice(incoming(), storeId, invoiceId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (incoming().deletedAt == null || incoming().deletedAt == request.time);
+
+        allow update: if isValidShortId(storeId)
+          && isValidShortId(invoiceId)
+          && isStoreMember(storeId)
+          && isValidStoreInvoice(incoming(), storeId, invoiceId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'items', 'subtotal', 'discount', 'discountPercent',
+            'total', 'paymentMethods', 'paymentAmounts', 'paymentMethod',
+            'customerName', 'date', 'by', 'byUsername',
+            'version', 'deviceId', 'isDeleted', 'deletedAt', 'stockRestored', 'updatedAt'
+          ])
+          && incoming().storeId == existing().storeId
+          && incoming().invoiceId == existing().invoiceId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().version >= existing().version
+          && (!('stockRestored' in existing()) || existing().stockRestored == false || incoming().stockRestored == true)
+          && (incoming().deletedAt == existing().deletedAt || incoming().deletedAt == null || incoming().deletedAt == request.time)
+          && incoming().updatedAt == request.time;
+
+        // Enforce soft-delete tombstones so offline devices never resurrect deleted invoices
+        allow delete: if false;
+      }
     }
   }
 }

@@ -1,0 +1,749 @@
+name: Build ZANKO APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-apk.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Setup Android SDK
+        run: |
+          set -euo pipefail
+          ANDROID_HOME="/usr/local/lib/android/sdk"
+          echo "ANDROID_HOME=${ANDROID_HOME}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${ANDROID_HOME}" >> "$GITHUB_ENV"
+          echo "${ANDROID_HOME}/platform-tools" >> "$GITHUB_PATH"
+
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="${ANDROID_HOME}" --licenses > /dev/null || true
+            "$SDKMANAGER" --sdk_root="${ANDROID_HOME}" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+          fi
+
+      - name: Create WebView Android project
+        run: |
+          set -euo pipefail
+          mkdir -p android-app/app/src/main/assets
+          mkdir -p android-app/app/src/main/res/raw
+          mkdir -p android-app/app/src/main/java/ir/zanko/app
+
+          if [ -f public/zanko-app.html ]; then
+            cp public/zanko-app.html android-app/app/src/main/assets/index.html
+          elif [ -f index.html ]; then
+            cp index.html android-app/app/src/main/assets/index.html
+          else
+            echo "Error: Could not find public/zanko-app.html or index.html" >&2
+            exit 1
+          fi
+
+          python3 - << 'PYEOF'
+          import os, math, struct, wave, zipfile
+
+          raw_dir = "android-app/app/src/main/res/raw"
+          os.makedirs(raw_dir, exist_ok=True)
+          zip_path = "public/zanko-android-studio-project.zip"
+          extracted = 0
+          if os.path.isfile(zip_path):
+              with zipfile.ZipFile(zip_path, "r") as z:
+                  for info in z.infolist():
+                      if "/res/raw/" in info.filename and info.filename.endswith(".wav"):
+                          base = os.path.basename(info.filename)
+                          with open(os.path.join(raw_dir, base), "wb") as out:
+                              out.write(z.read(info.filename))
+                          extracted += 1
+                      elif "/app/src/main/res/" in info.filename and (
+                          "/mipmap-" in info.filename
+                          or "/drawable-nodpi/ic_launcher_foreground.png" in info.filename
+                          or info.filename.endswith("/values/ic_launcher_background.xml")
+                      ) and not info.is_dir():
+                          rel = info.filename.split("/app/src/main/res/", 1)[1]
+                          dst = os.path.join("android-app/app/src/main/res", rel)
+                          os.makedirs(os.path.dirname(dst), exist_ok=True)
+                          with open(dst, "wb") as out:
+                              out.write(z.read(info.filename))
+
+          if extracted == 0:
+              # Fallback synthesizer matching ZANKO's dry One UI sine droplet SFX (48kHz 16-bit stereo PCM)
+              specs = {
+                  "sfx_click.wav": [(320, 372, 0.026, 0.22, 0.0)],
+                  "sfx_nav.wav": [(294, 376, 0.029, 0.22, 0.0)],
+                  "sfx_open.wav": [(294, 368, 0.030, 0.20, 0.0), (392, 466, 0.040, 0.18, 0.028)],
+                  "sfx_close.wav": [(412, 326, 0.030, 0.20, 0.0), (312, 248, 0.038, 0.18, 0.028)],
+                  "sfx_confirm.wav": [(329.63, 349.23, 0.044, 0.20, 0.0), (440.0, 446.0, 0.056, 0.19, 0.036)],
+                  "sfx_save.wav": [(311.13, 322.0, 0.038, 0.20, 0.0), (415.3, 424.0, 0.056, 0.19, 0.034)],
+                  "sfx_cash_register.wav": [(349.23, 355.0, 0.052, 0.20, 0.0), (440.0, 444.0, 0.060, 0.20, 0.042), (523.25, 526.0, 0.086, 0.19, 0.086)],
+                  "sfx_diamond.wav": [(392.0, 396.0, 0.052, 0.19, 0.0), (493.88, 496.0, 0.058, 0.19, 0.042), (587.33, 589.0, 0.072, 0.18, 0.084), (783.99, 784.0, 0.094, 0.14, 0.128)],
+                  "sfx_error.wav": [(204.0, 168.0, 0.048, 0.24, 0.0), (174.0, 146.0, 0.058, 0.22, 0.064)],
+                  "sfx_delete.wav": [(280.0, 206.0, 0.030, 0.22, 0.0)],
+                  "sfx_check_on.wav": [(286.0, 410.0, 0.028, 0.22, 0.0)],
+                  "sfx_check_off.wav": [(370.0, 255.0, 0.026, 0.21, 0.0)],
+                  "sfx_qty_inc.wav": [(300.0, 372.0, 0.024, 0.21, 0.0)],
+                  "sfx_qty_dec.wav": [(350.0, 268.0, 0.024, 0.21, 0.0)],
+                  "sfx_calc_key.wav": [(348.0, 402.0, 0.021, 0.22, 0.0)],
+              }
+              sr = 48000
+              for fname, notes in specs.items():
+                  max_end = max(d + dur + 0.004 for _, _, dur, _, d in notes)
+                  n_samples = max(384, int(math.ceil(max_end * sr)))
+                  samples = [0.0] * n_samples
+                  for f0, f1, dur, peak, delay in notes:
+                      s0 = int(delay * sr)
+                      ln = max(24, int(dur * sr))
+                      phase = 0.0
+                      ratio = f1 / f0
+                      atk = 0.0018
+                      fade = min(ln // 2, max(48, int(0.007 * sr)))
+                      for i in range(ln):
+                          idx = s0 + i
+                          if idx >= n_samples:
+                              break
+                          t = i / sr
+                          norm = i / ln
+                          freq = f0 * (ratio ** (norm ** 0.58))
+                          phase += 2.0 * math.pi * freq / sr
+                          sig = math.sin(phase) + 0.05 * math.exp(-norm * 9.0) * math.sin(phase * 2.0)
+                          e_atk = 0.5 * (1.0 - math.cos(math.pi * t / atk)) if t < atk else 1.0
+                          e_dec = math.exp(-5.4 * max(0.0, t - atk) / max(0.009, dur - atk))
+                          rem = ln - 1 - i
+                          e_tail = 0.5 * (1.0 - math.cos(math.pi * rem / fade)) if rem < fade else 1.0
+                          samples[idx] += sig * peak * e_atk * e_dec * e_tail
+                  mx = max((abs(v) for v in samples), default=0.0)
+                  scale = (0.80 / mx) if mx > 0.80 else 1.0
+                  out_path = os.path.join(raw_dir, fname)
+                  with wave.open(out_path, "wb") as w:
+                      w.setnchannels(2)
+                      w.setsampwidth(2)
+                      w.setframerate(sr)
+                      frames = bytearray()
+                      for v in samples:
+                          pcm = max(-32767, min(32767, int(v * scale * 32767.0)))
+                          frames.extend(struct.pack("<hh", pcm, pcm))
+                      w.writeframes(bytes(frames))
+          PYEOF
+
+          cat << 'EOF' > android-app/settings.gradle
+          rootProject.name = "ZANKO"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > android-app/build.gradle
+          buildscript {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+              dependencies {
+                  classpath 'com.android.tools.build:gradle:8.5.2'
+              }
+          }
+
+          allprojects {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          EOF
+
+          cat << 'EOF' > android-app/app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace "ir.zanko.app"
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "ir.zanko.app"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              buildTypes {
+                  debug {
+                      minifyEnabled false
+                  }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > android-app/app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
+                  android:label="ZANKO"
+                  android:usesCleartextTraffic="true">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > android-app/app/src/main/java/ir/zanko/app/SystemSoundManager.java
+          package ir.zanko.app;
+
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import android.media.AudioAttributes;
+          import android.media.AudioManager;
+          import android.media.SoundPool;
+          import android.os.Build;
+          import android.util.Log;
+          import java.util.Collections;
+          import java.util.Set;
+          import java.util.concurrent.ConcurrentHashMap;
+
+          /**
+           * Routes UI SFX strictly to Android's System volume stream
+           * (AudioAttributes.USAGE_ASSISTANCE_SONIFICATION — the wrench icon in One UI),
+           * never silently leaking to Media volume (STREAM_MUSIC).
+           */
+          public class SystemSoundManager {
+              private static final String TAG = "ZankoSound";
+              private static final int MAX_STREAMS = 10;
+              private static final String PREFS_NAME = "zanko_sound_prefs";
+              private static final String KEY_SOUND_ENABLED = "sound_enabled";
+
+              private final Context appContext;
+              private final AudioManager audioManager;
+              private final SharedPreferences prefs;
+              private final SoundPool soundPool;
+              private final Set<Integer> loadedSoundIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
+              private final ConcurrentHashMap<Integer, Integer> resToSoundId = new ConcurrentHashMap<>();
+              private final ConcurrentHashMap<Integer, Boolean> pendingPlayBySoundId = new ConcurrentHashMap<>();
+              private volatile boolean released = false;
+
+              @SuppressWarnings("deprecation")
+              public SystemSoundManager(Context context) {
+                  this.appContext = context.getApplicationContext();
+                  this.audioManager = (AudioManager) this.appContext.getSystemService(Context.AUDIO_SERVICE);
+                  this.prefs = this.appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                      AudioAttributes attrs = new AudioAttributes.Builder()
+                          .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                          .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                          .setFlags(0)
+                          .build();
+                      this.soundPool = new SoundPool.Builder()
+                          .setMaxStreams(MAX_STREAMS)
+                          .setAudioAttributes(attrs)
+                          .build();
+                  } else {
+                      this.soundPool = new SoundPool(MAX_STREAMS, AudioManager.STREAM_SYSTEM, 0);
+                  }
+
+                  this.soundPool.setOnLoadCompleteListener((pool, sampleId, status) -> {
+                      if (status == 0 && !released) {
+                          loadedSoundIds.add(sampleId);
+                          if (Boolean.TRUE.equals(pendingPlayBySoundId.remove(sampleId)) && canPlaySystemSound()) {
+                              int sid = pool.play(sampleId, 1.0f, 1.0f, 1, 0, 1.0f);
+                              if (sid == 0) Log.w(TAG, "SoundPool.play returned 0 on load-complete for sampleId=" + sampleId);
+                          }
+                      } else {
+                          Log.w(TAG, "SoundPool load failed sampleId=" + sampleId + " status=" + status);
+                          pendingPlayBySoundId.remove(sampleId);
+                      }
+                  });
+              }
+
+              public boolean isSoundEnabled() {
+                  return prefs.getBoolean(KEY_SOUND_ENABLED, true);
+              }
+
+              public void setSoundEnabled(boolean enabled) {
+                  prefs.edit().putBoolean(KEY_SOUND_ENABLED, enabled).apply();
+              }
+
+              public boolean isSystemStreamAudible() {
+                  if (audioManager == null) return true;
+                  int ringer = audioManager.getRingerMode();
+                  if (ringer != AudioManager.RINGER_MODE_NORMAL) {
+                      Log.d(TAG, "Skipped STREAM_SYSTEM SFX: ringerMode=" + ringer + " (not RINGER_MODE_NORMAL)");
+                      return false;
+                  }
+                  try {
+                      int vol = audioManager.getStreamVolume(AudioManager.STREAM_SYSTEM);
+                      int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_SYSTEM);
+                      if (vol <= 0) {
+                          Log.d(TAG, "Skipped STREAM_SYSTEM SFX: volume=" + vol + "/" + max);
+                          return false;
+                      }
+                      return true;
+                  } catch (Exception e) {
+                      Log.w(TAG, "Failed to read STREAM_SYSTEM volume", e);
+                      return true;
+                  }
+              }
+
+              private boolean canPlaySystemSound() {
+                  return !released && isSoundEnabled() && isSystemStreamAudible();
+              }
+
+              public void preloadDefaults() {
+                  int[] ids = new int[] {
+                      R.raw.sfx_click,
+                      R.raw.sfx_nav,
+                      R.raw.sfx_open,
+                      R.raw.sfx_close,
+                      R.raw.sfx_confirm,
+                      R.raw.sfx_save,
+                      R.raw.sfx_cash_register,
+                      R.raw.sfx_diamond,
+                      R.raw.sfx_error,
+                      R.raw.sfx_delete,
+                      R.raw.sfx_check_on,
+                      R.raw.sfx_check_off,
+                      R.raw.sfx_qty_inc,
+                      R.raw.sfx_qty_dec,
+                      R.raw.sfx_calc_key
+                  };
+                  for (int resId : ids) {
+                      preload(resId);
+                  }
+              }
+
+              public void preload(int resId) {
+                  if (released || resId == 0 || resToSoundId.containsKey(resId)) return;
+                  try {
+                      int id = soundPool.load(appContext, resId, 1);
+                      if (id != 0) resToSoundId.put(resId, id);
+                  } catch (Exception ignored) {
+                  }
+              }
+
+              public void playSound(int resId) {
+                  if (!canPlaySystemSound() || resId == 0) return;
+                  Integer existingId = resToSoundId.get(resId);
+                  if (existingId != null) {
+                      if (loadedSoundIds.contains(existingId)) {
+                          int sid = soundPool.play(existingId, 1.0f, 1.0f, 1, 0, 1.0f);
+                          if (sid == 0) {
+                              Log.w(TAG, "SoundPool.play returned 0 for resId=" + resId + " (STREAM_SYSTEM)");
+                          }
+                      } else {
+                          pendingPlayBySoundId.put(existingId, true);
+                      }
+                      return;
+                  }
+                  try {
+                      int loadedId = soundPool.load(appContext, resId, 1);
+                      if (loadedId != 0) {
+                          resToSoundId.put(resId, loadedId);
+                          pendingPlayBySoundId.put(loadedId, true);
+                      }
+                  } catch (Exception ignored) {
+                  }
+              }
+
+              public void release() {
+                  released = true;
+                  pendingPlayBySoundId.clear();
+                  loadedSoundIds.clear();
+                  resToSoundId.clear();
+                  try {
+                      soundPool.release();
+                  } catch (Exception ignored) {
+                  }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > android-app/app/src/main/java/ir/zanko/app/AndroidSoundBridge.java
+          package ir.zanko.app;
+
+          import android.webkit.JavascriptInterface;
+          import java.util.Locale;
+
+          /** Exposed to WebView as `window.AndroidSound`. */
+          public class AndroidSoundBridge {
+              private final SystemSoundManager soundManager;
+
+              public AndroidSoundBridge(SystemSoundManager soundManager) {
+                  this.soundManager = soundManager;
+              }
+
+              @JavascriptInterface
+              public void playSound(String name) {
+                  soundManager.playSound(resolveSoundResId(name));
+              }
+
+              @JavascriptInterface
+              public void setSoundEnabled(boolean enabled) {
+                  soundManager.setSoundEnabled(enabled);
+              }
+
+              @JavascriptInterface
+              public boolean isSoundEnabled() {
+                  return soundManager.isSoundEnabled();
+              }
+
+              @JavascriptInterface
+              public boolean isSystemStreamAudible() {
+                  return soundManager.isSystemStreamAudible();
+              }
+
+              @JavascriptInterface
+              public String getAudioStreamName() {
+                  return "STREAM_SYSTEM";
+              }
+
+              private int resolveSoundResId(String rawName) {
+                  String key = rawName == null ? "click" : rawName.trim().toLowerCase(Locale.ROOT);
+                  if ("cash_register".equals(key)) return R.raw.sfx_cash_register;
+                  if ("diamond".equals(key)) return R.raw.sfx_diamond;
+                  if ("error".equals(key)) return R.raw.sfx_error;
+                  if ("save".equals(key) || "save_invoice".equals(key) || "save_add_invt".equals(key) || "save_edit_invt".equals(key)) return R.raw.sfx_save;
+                  if ("calc_key_eq".equals(key) || key.startsWith("confirm") || key.startsWith("tick_")) return R.raw.sfx_confirm;
+                  if (key.startsWith("calc_key_")) return R.raw.sfx_calc_key;
+                  if (key.startsWith("nav_")) return R.raw.sfx_nav;
+                  if (key.startsWith("qty_inc")) return R.raw.sfx_qty_inc;
+                  if (key.startsWith("qty_dec")) return R.raw.sfx_qty_dec;
+                  if (key.startsWith("check_on")) return R.raw.sfx_check_on;
+                  if (key.startsWith("check_off")) return R.raw.sfx_check_off;
+                  if (key.startsWith("delete")) return R.raw.sfx_delete;
+                  if (key.startsWith("close") || "logout_open".equals(key)) return R.raw.sfx_close;
+                  if (key.startsWith("open") || key.startsWith("add_plus")) return R.raw.sfx_open;
+                  return R.raw.sfx_click;
+              }
+          }
+          EOF
+
+          cat << 'EOF' > android-app/app/src/main/java/ir/zanko/app/MainActivity.java
+          package ir.zanko.app;
+
+          import android.app.Activity;
+          import android.content.res.Configuration;
+          import android.graphics.Color;
+          import android.media.AudioManager;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.DisplayCutout;
+          import android.view.View;
+          import android.view.Window;
+          import android.view.WindowInsets;
+          import android.view.WindowInsetsController;
+          import android.view.WindowManager;
+          import android.view.autofill.AutofillManager;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          public class MainActivity extends Activity {
+              private WebView webView;
+              private SystemSoundManager systemSoundManager;
+              private boolean credentialAutofillEnabled = false;
+
+              @Override
+              @SuppressWarnings("deprecation")
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  setVolumeControlStream(AudioManager.STREAM_SYSTEM);
+                  systemSoundManager = new SystemSoundManager(this);
+                  systemSoundManager.preloadDefaults();
+
+                  Window window = getWindow();
+                  window.setStatusBarColor(Color.TRANSPARENT);
+                  window.setNavigationBarColor(Color.TRANSPARENT);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                      window.setDecorFitsSystemWindows(false);
+                  }
+
+                  webView = new WebView(this);
+                  webView.setBackgroundColor(Color.parseColor("#0F141C"));
+                  webView.setSoundEffectsEnabled(false);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      webView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+                  }
+                  setContentView(webView);
+
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setAllowFileAccess(true);
+                  settings.setSavePassword(false);
+                  settings.setSaveFormData(false);
+
+                  webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
+                  webView.addJavascriptInterface(new AndroidSoundBridge(systemSoundManager), "AndroidSound");
+                  webView.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public void onPageFinished(WebView view, String url) {
+                          super.onPageFinished(view, url);
+                          applyOrientationFullscreen(getResources().getConfiguration());
+                          pushSafeInsets(getResources().getConfiguration());
+                      }
+                  });
+
+                  getWindow().getDecorView().setOnApplyWindowInsetsListener((v, insets) -> {
+                      pushSafeInsets(getResources().getConfiguration(), insets);
+                      return v.onApplyWindowInsets(insets);
+                  });
+
+                  applyOrientationFullscreen(getResources().getConfiguration());
+                  webView.loadUrl("file:///android_asset/index.html");
+              }
+
+              @SuppressWarnings("deprecation")
+              private void applyOrientationFullscreen(Configuration cfg) {
+                  Window window = getWindow();
+                  if (window == null) return;
+                  boolean isLandscape = cfg != null && cfg.orientation == Configuration.ORIENTATION_LANDSCAPE;
+
+                  WindowManager.LayoutParams lp = window.getAttributes();
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                      lp.layoutInDisplayCutoutMode = isLandscape
+                          ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                          : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                      window.setAttributes(lp);
+                  } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                      window.setAttributes(lp);
+                  }
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                      window.setDecorFitsSystemWindows(false);
+                      WindowInsetsController ctrl = window.getInsetsController();
+                      if (ctrl != null) {
+                          ctrl.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                          if (isLandscape) {
+                              ctrl.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                          } else {
+                              ctrl.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                          }
+                      }
+                  } else {
+                      View decor = window.getDecorView();
+                      if (isLandscape) {
+                          decor.setSystemUiVisibility(
+                              View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                              | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                              | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                              | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                              | View.SYSTEM_UI_FLAG_FULLSCREEN
+                              | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                          );
+                      } else {
+                          decor.setSystemUiVisibility(
+                              View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                              | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                              | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                          );
+                      }
+                  }
+              }
+
+              private void pushSafeInsets(Configuration cfg) {
+                  WindowInsets insets = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                      ? getWindow().getDecorView().getRootWindowInsets()
+                      : null;
+                  pushSafeInsets(cfg, insets);
+              }
+
+              @SuppressWarnings("deprecation")
+              private void pushSafeInsets(Configuration cfg, WindowInsets insets) {
+                  if (webView == null) return;
+                  boolean isLandscape = cfg != null && cfg.orientation == Configuration.ORIENTATION_LANDSCAPE;
+                  float density = getResources().getDisplayMetrics().density;
+                  if (density <= 0f) density = 1f;
+
+                  int safeTopPx = 0, safeBottomPx = 0, safeLeftPx = 0, safeRightPx = 0;
+                  int cutTopPx = 0, cutBottomPx = 0, cutLeftPx = 0, cutRightPx = 0;
+                  if (insets != null) {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                          android.graphics.Insets cut = insets.getInsets(WindowInsets.Type.displayCutout());
+                          cutTopPx = cut.top;
+                          cutBottomPx = cut.bottom;
+                          cutLeftPx = cut.left;
+                          cutRightPx = cut.right;
+                          android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                          safeTopPx = Math.max(cut.top, isLandscape ? 0 : bars.top);
+                          safeBottomPx = Math.max(cut.bottom, isLandscape ? 0 : bars.bottom);
+                          safeLeftPx = Math.max(cut.left, isLandscape ? 0 : bars.left);
+                          safeRightPx = Math.max(cut.right, isLandscape ? 0 : bars.right);
+                      } else {
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                              DisplayCutout dc = insets.getDisplayCutout();
+                              if (dc != null) {
+                                  cutTopPx = dc.getSafeInsetTop();
+                                  cutBottomPx = dc.getSafeInsetBottom();
+                                  cutLeftPx = dc.getSafeInsetLeft();
+                                  cutRightPx = dc.getSafeInsetRight();
+                              }
+                          }
+                          safeTopPx = Math.max(cutTopPx, isLandscape ? 0 : insets.getSystemWindowInsetTop());
+                          safeBottomPx = Math.max(cutBottomPx, isLandscape ? 0 : insets.getSystemWindowInsetBottom());
+                          safeLeftPx = Math.max(cutLeftPx, isLandscape ? 0 : insets.getSystemWindowInsetLeft());
+                          safeRightPx = Math.max(cutRightPx, isLandscape ? 0 : insets.getSystemWindowInsetRight());
+                      }
+                  }
+                  int sTop = Math.round(safeTopPx / density);
+                  int sBot = Math.round(safeBottomPx / density);
+                  int sLeft = Math.round(safeLeftPx / density);
+                  int sRight = Math.round(safeRightPx / density);
+                  String orient = isLandscape ? "landscape" : "portrait";
+                  String js = "window.__onNativeCutoutMetrics && window.__onNativeCutoutMetrics({"
+                      + "\"orientation\":\"" + orient + "\","
+                      + "\"safeTop\":" + sTop + ",\"safeBottom\":" + sBot
+                      + ",\"safeLeft\":" + sLeft + ",\"safeRight\":" + sRight
+                      + ",\"top\":" + cutTopPx + ",\"bottom\":" + cutBottomPx
+                      + ",\"left\":" + cutLeftPx + ",\"right\":" + cutRightPx + "});"
+                      + "window.__syncViewportAfterRotation && window.__syncViewportAfterRotation();";
+                  webView.post(() -> webView.evaluateJavascript(js, null));
+              }
+
+              @Override
+              public void onConfigurationChanged(Configuration newConfig) {
+                  super.onConfigurationChanged(newConfig);
+                  applyOrientationFullscreen(newConfig);
+                  pushSafeInsets(newConfig);
+                  if (webView != null) {
+                      webView.postDelayed(() -> {
+                          applyOrientationFullscreen(getResources().getConfiguration());
+                          pushSafeInsets(getResources().getConfiguration());
+                      }, 140L);
+                  }
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) {
+                      applyOrientationFullscreen(getResources().getConfiguration());
+                      pushSafeInsets(getResources().getConfiguration());
+                  }
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  setVolumeControlStream(AudioManager.STREAM_SYSTEM);
+                  applyOrientationFullscreen(getResources().getConfiguration());
+                  pushSafeInsets(getResources().getConfiguration());
+                  if (webView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      webView.setImportantForAutofill(
+                          credentialAutofillEnabled
+                              ? View.IMPORTANT_FOR_AUTOFILL_YES
+                              : View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                      );
+                      if (!credentialAutofillEnabled) {
+                          try {
+                              AutofillManager mgr = getSystemService(AutofillManager.class);
+                              if (mgr != null) mgr.cancel();
+                          } catch (Exception ignored) {
+                          }
+                      }
+                  }
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (webView != null && webView.canGoBack()) {
+                      webView.goBack();
+                  } else {
+                      super.onBackPressed();
+                  }
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (systemSoundManager != null) {
+                      systemSoundManager.release();
+                      systemSoundManager = null;
+                  }
+                  if (webView != null) {
+                      webView.destroy();
+                      webView = null;
+                  }
+                  super.onDestroy();
+              }
+
+              public class AndroidBridge {
+                  @JavascriptInterface
+                  public void refreshFullscreen() {
+                      runOnUiThread(() -> {
+                          applyOrientationFullscreen(getResources().getConfiguration());
+                          pushSafeInsets(getResources().getConfiguration());
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public void setCredentialAutofillEnabled(final boolean enabled) {
+                      runOnUiThread(() -> {
+                          final boolean wasEnabled = credentialAutofillEnabled;
+                          credentialAutofillEnabled = enabled;
+                          if (webView == null) return;
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                              webView.setImportantForAutofill(
+                                  enabled
+                                      ? View.IMPORTANT_FOR_AUTOFILL_YES
+                                      : View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                              );
+                              if (!enabled) {
+                                  if (wasEnabled) {
+                                      webView.clearFocus();
+                                  }
+                                  try {
+                                      AutofillManager mgr = getSystemService(AutofillManager.class);
+                                      if (mgr != null) mgr.cancel();
+                                  } catch (Exception ignored) {
+                                  }
+                              }
+                          }
+                      });
+                  }
+              }
+          }
+          EOF
+
+      - name: Build Debug APK
+        working-directory: android-app
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zanko-debug-apk
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk

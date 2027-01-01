@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, AlertCircle, PackageCheck, Download } from 'lucide-react';
-import './firebase';
 
 type CopyTarget = 'main' | 'github';
 type CopyState = 'idle' | 'copied' | 'error';
 type DownloadState = 'idle' | 'downloading' | 'done' | 'error';
 
+const ZANKO_SHELL_VERSION = '2027.01.01.088';
+const ZANKO_SHELL_VERSION_CODE = 88;
+
 export default function App() {
   const htmlCacheRef = useRef<Record<CopyTarget, string>>({ main: '', github: '' });
   const resetTimersRef = useRef<Record<CopyTarget, number | null>>({ main: null, github: null });
   const androidResetTimerRef = useRef<number | null>(null);
+  const pendingUpdatePayloadRef = useRef<{ version: string; versionCode: number } | null>(null);
   const [statusMap, setStatusMap] = useState<Record<CopyTarget, CopyState>>({
     main: 'idle',
     github: 'idle',
@@ -54,21 +57,102 @@ export default function App() {
       preload('github', './zanko-github-ready.html');
     }
 
-    // Register service worker when served over HTTPS or localhost (for full PWA installability)
+    const notifyIframeMandatoryUpdate = (payload: { version: string; versionCode: number }) => {
+      pendingUpdatePayloadRef.current = payload;
+      const iframe = document.getElementById('zankoAppFrame') as HTMLIFrameElement | null;
+      if (iframe?.contentWindow) {
+        try {
+          iframe.contentWindow.postMessage(
+            { type: 'ZANKO_MANDATORY_UPDATE', ...payload },
+            window.location.origin
+          );
+        } catch {}
+      }
+    };
+
+    const checkShellForUpdate = async () => {
+      if (!active || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+      try {
+        const res = await fetch(`./version.json?ts=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => null)) as { version?: string; versionCode?: number } | null;
+        if (!data) return;
+        const remoteCode = Number(data.versionCode) || 0;
+        const remoteVer = String(data.version || '').trim();
+        if (remoteCode > ZANKO_SHELL_VERSION_CODE) {
+          notifyIframeMandatoryUpdate({
+            version: remoteVer || `v${remoteCode}`,
+            versionCode: remoteCode,
+          });
+        }
+      } catch {}
+    };
+
+    // Register service worker when served over HTTPS or localhost (for full PWA installability & update detection)
     const canRegisterSw =
       'serviceWorker' in navigator &&
       (window.location.protocol === 'https:' ||
         window.location.hostname === 'localhost' ||
         window.location.hostname === '127.0.0.1');
+    const hadSwControllerAtBoot = Boolean(canRegisterSw && navigator.serviceWorker.controller);
     if (canRegisterSw) {
       fetch('./sw.js', { method: 'HEAD', cache: 'no-store' })
         .then((res) => {
           if (res.ok) {
-            navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).catch(() => {});
+            navigator.serviceWorker
+              .register('./sw.js', { scope: './', updateViaCache: 'none' })
+              .then((reg) => {
+                if (reg.waiting && hadSwControllerAtBoot) {
+                  notifyIframeMandatoryUpdate({
+                    version: 'جدید',
+                    versionCode: ZANKO_SHELL_VERSION_CODE + 1,
+                  });
+                }
+                reg.addEventListener('updatefound', () => {
+                  const nw = reg.installing;
+                  if (!nw) return;
+                  nw.addEventListener('statechange', () => {
+                    if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+                      notifyIframeMandatoryUpdate({
+                        version: 'جدید',
+                        versionCode: ZANKO_SHELL_VERSION_CODE + 1,
+                      });
+                    }
+                  });
+                });
+                reg.update().catch(() => {});
+              })
+              .catch(() => {});
           }
         })
         .catch(() => {});
+      if (hadSwControllerAtBoot) {
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (!active) return;
+          notifyIframeMandatoryUpdate({
+            version: 'جدید',
+            versionCode: ZANKO_SHELL_VERSION_CODE + 1,
+          });
+        });
+      }
     }
+
+    const updateIntervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void checkShellForUpdate();
+      }
+    }, 60000);
+    const onShellVisibleOrOnline = () => {
+      if (document.visibilityState === 'visible') {
+        void checkShellForUpdate();
+      }
+    };
+    window.addEventListener('online', onShellVisibleOrOnline);
+    window.addEventListener('focus', onShellVisibleOrOnline);
+    document.addEventListener('visibilitychange', onShellVisibleOrOnline);
+    window.setTimeout(() => {
+      void checkShellForUpdate();
+    }, 1500);
 
     // Outer navigation/back guard so phone navigation button can only exit via the exit confirm button
     let exitConfirmed = false;
@@ -130,6 +214,31 @@ export default function App() {
         return;
       }
 
+      if (event.data.type === 'ZANKO_EXECUTE_FORCE_REFRESH') {
+        exitConfirmed = true;
+        pendingUpdatePayloadRef.current = null;
+        try {
+          if ('serviceWorker' in navigator) {
+            const reg = await navigator.serviceWorker.getRegistration();
+            reg?.waiting?.postMessage({ type: 'SKIP_WAITING' });
+            reg?.active?.postMessage({ type: 'CLEAR_CACHES' });
+            await reg?.update().catch(() => {});
+          }
+          if ('caches' in window) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+          }
+        } catch {}
+        try {
+          const nextUrl = new URL(window.location.href);
+          nextUrl.searchParams.set('v', String(event.data.versionCode || Date.now()));
+          window.location.replace(nextUrl.toString());
+        } catch {
+          window.location.reload();
+        }
+        return;
+      }
+
       if (event.data.type !== 'ZANKO_ADMIN_COPY_CODE') return;
 
       let copied = false;
@@ -174,6 +283,10 @@ export default function App() {
     const timers = resetTimersRef.current;
     return () => {
       active = false;
+      window.clearInterval(updateIntervalId);
+      window.removeEventListener('online', onShellVisibleOrOnline);
+      window.removeEventListener('focus', onShellVisibleOrOnline);
+      document.removeEventListener('visibilitychange', onShellVisibleOrOnline);
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('message', onIframeMessage);
@@ -286,7 +399,7 @@ export default function App() {
           <img
             src="./icons/icon-192.png"
             alt="آیکون ZANKO"
-            className="w-6 h-6 rounded-md border border-[#d4af37]/50 shrink-0 object-cover"
+            className="w-6 h-6 shrink-0 object-contain"
           />
           <span className="text-xs font-semibold text-slate-300 select-none truncate">
             ابزار بیرونی کپی کد
@@ -389,10 +502,25 @@ export default function App() {
 
       <iframe
         id="zankoAppFrame"
-        src="./zanko-app.html?v=69"
+        src="./zanko-app.html?v=88"
         title="ZANKO - سامانه مدیریت فروش و انبار"
         className="w-full flex-1 border-0 block bg-[#0f141c]"
         allow="clipboard-read; clipboard-write"
+        onLoad={() => {
+          const pending = pendingUpdatePayloadRef.current;
+          if (!pending) return;
+          if (pending.versionCode <= ZANKO_SHELL_VERSION_CODE) {
+            pendingUpdatePayloadRef.current = null;
+            return;
+          }
+          const iframe = document.getElementById('zankoAppFrame') as HTMLIFrameElement | null;
+          try {
+            iframe?.contentWindow?.postMessage(
+              { type: 'ZANKO_MANDATORY_UPDATE', ...pending },
+              window.location.origin
+            );
+          } catch {}
+        }}
       />
     </div>
   );
